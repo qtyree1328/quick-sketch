@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quick Sketch - GIS Drawing & Boundary Tool</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://unpkg.com/shpwrite@0.3.2/shpwrite.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; color: #1e293b; }
+  
+  header { background: #fff; border-bottom: 1px solid #e2e8f0; padding: 12px 24px; position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; justify-content: space-between; }
+  header .left { display: flex; align-items: center; gap: 8px; }
+  header h1 { font-size: 1.25rem; font-weight: 600; }
+  header .coords { font-size: 11px; font-family: monospace; color: #64748b; background: #f1f5f9; padding: 4px 8px; border-radius: 4px; }
+  header .area-badge { font-size: 11px; font-weight: 500; color: #059669; background: #ecfdf5; padding: 4px 12px; border-radius: 999px; }
+
+  .container { display: flex; height: calc(100vh - 57px); }
+  
+  .sidebar { width: 320px; min-width: 320px; background: #fff; border-right: 1px solid #e2e8f0; display: flex; flex-direction: column; overflow: hidden; }
+  .sidebar section { padding: 16px; border-bottom: 1px solid #e2e8f0; }
+  .sidebar label { display: block; font-size: 11px; font-weight: 500; color: #475569; margin-bottom: 6px; }
+  .sidebar input, .sidebar select { width: 100%; padding: 8px 12px; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 8px; outline: none; }
+  .sidebar input:focus, .sidebar select:focus { box-shadow: 0 0 0 2px rgba(59,130,246,0.3); }
+  
+  .btn { padding: 8px 12px; font-size: 13px; font-weight: 500; border: none; border-radius: 8px; cursor: pointer; transition: all .15s; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-primary { background: #059669; color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: #047857; }
+  .btn-secondary { background: #eff6ff; color: #1d4ed8; }
+  .btn-secondary:hover:not(:disabled) { background: #dbeafe; }
+  .btn-ghost { background: #f1f5f9; color: #475569; }
+  .btn-ghost:hover { background: #e2e8f0; }
+
+  .btn-row { display: flex; gap: 8px; margin-top: 12px; }
+  
+  .sketches-list { flex: 1; overflow-y: auto; padding: 16px; }
+  .sketches-list h3 { font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 12px; }
+  .sketch-card { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; margin-bottom: 8px; transition: all .15s; }
+  .sketch-card:hover { border-color: #cbd5e1; }
+  .sketch-card.active { background: #eff6ff; border-color: #bfdbfe; }
+  .sketch-card .name { font-weight: 500; }
+  .sketch-card .meta { font-size: 11px; color: #64748b; margin-top: 4px; }
+  .sketch-card .del { float: right; color: #94a3b8; cursor: pointer; font-size: 18px; line-height: 1; }
+  .sketch-card .del:hover { color: #ef4444; }
+  .empty { text-align: center; color: #94a3b8; font-size: 13px; padding: 32px 0; }
+
+  .export-section { border-top: 1px solid #e2e8f0; padding: 16px; }
+  .export-section h3 { font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 12px; }
+  .geojson-preview { background: #0f172a; color: #34d399; padding: 12px; border-radius: 8px; font-size: 11px; font-family: monospace; overflow: auto; max-height: 120px; white-space: pre; margin-top: 8px; }
+  .copy-row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+  .copy-row span { font-size: 11px; color: #64748b; }
+
+  #map { flex: 1; }
+  .map-wrap { flex: 1; position: relative; }
+  
+  .map-overlay { position: absolute; z-index: 1000; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); padding: 12px; font-size: 11px; }
+  .legend { bottom: 16px; left: 16px; }
+  .legend h4, .tips h4 { font-weight: 600; color: #334155; margin-bottom: 8px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .legend-swatch { width: 12px; height: 12px; border-radius: 2px; opacity: .7; }
+  .legend-line { width: 12px; height: 2px; }
+  .tips { top: 16px; right: 16px; max-width: 240px; }
+  .tips ul { list-style: none; color: #475569; }
+  .tips li { margin-bottom: 4px; }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 2000; }
+  .modal { background: #fff; border-radius: 12px; padding: 24px; width: 380px; box-shadow: 0 8px 32px rgba(0,0,0,.2); }
+  .modal h3 { font-size: 1.1rem; font-weight: 600; margin-bottom: 16px; }
+  .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .hidden { display: none; }
+
+  @media (max-width: 768px) {
+    .container { flex-direction: column; }
+    .sidebar { width: 100%; min-width: 0; max-height: 45vh; overflow-y: auto; }
+    .tips { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="left">
+    <span style="font-size:1.5rem">✏️</span>
+    <h1>Quick Sketch</h1>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <div class="coords" id="coords"></div>
+    <div class="area-badge hidden" id="totalArea"></div>
+  </div>
+</header>
+
+<div class="container">
+  <div class="sidebar">
+    <!-- Search -->
+    <section>
+      <label>Search Location</label>
+      <input id="searchInput" placeholder="Yellowstone, Manhattan, 42.36,-71.05..." />
+      <p id="searchMsg" style="font-size:11px;margin-top:4px"></p>
+      <label style="margin-top:12px">Boundary Method</label>
+      <select id="boundaryMethod">
+        <option value="nominatim">Nominatim (OSM search)</option>
+        <option value="overpass">Overpass API (relations)</option>
+        <option value="osmfr" selected>OSM.fr Polygons</option>
+      </select>
+      <div class="btn-row">
+        <button class="btn btn-secondary" style="flex:1" onclick="goToLocation(false)">🔍 Go</button>
+        <button class="btn btn-primary" style="flex:1" onclick="goToLocation(true)">📍 Generate Bounds</button>
+      </div>
+      <p style="font-size:11px;color:#94a3b8;margin-top:8px">Try different methods if boundaries are inaccurate</p>
+    </section>
+
+    <!-- Actions -->
+    <section>
+      <div class="btn-row" style="margin-top:0">
+        <button class="btn btn-primary" style="flex:1" id="saveBtn" disabled onclick="showSaveModal()">💾 Save Sketch</button>
+        <button class="btn btn-ghost" onclick="clearMap()">Clear</button>
+      </div>
+    </section>
+
+    <!-- Saved Sketches -->
+    <div class="sketches-list" id="sketchesList">
+      <h3>Saved Sketches</h3>
+      <div id="sketchesContainer"><p class="empty">No saved sketches yet.<br>Draw shapes and save them!</p></div>
+    </div>
+
+    <!-- Export -->
+    <div class="export-section">
+      <h3>Export</h3>
+      <label>Filename</label>
+      <input id="exportFilename" value="sketch" placeholder="my-boundary" />
+      <div class="btn-row">
+        <select id="exportFormat" style="flex:1">
+          <option value="geojson">GeoJSON (.geojson)</option>
+          <option value="shapefile">Shapefile (.zip)</option>
+        </select>
+        <button class="btn btn-primary" id="downloadBtn" disabled onclick="downloadExport()">⬇️ Download</button>
+      </div>
+      <div class="copy-row">
+        <span>GeoJSON Preview</span>
+        <button class="btn btn-ghost" style="padding:2px 8px;font-size:11px" id="copyBtn" onclick="copyGeoJSON()">Copy</button>
+      </div>
+      <div class="geojson-preview" id="geojsonPreview">{ "type": "FeatureCollection", "features": [] }</div>
+    </div>
+  </div>
+
+  <div class="map-wrap">
+    <div id="map"></div>
+    <div class="map-overlay legend">
+      <h4>Drawing Tools</h4>
+      <div class="legend-item"><span class="legend-swatch" style="background:#3b82f6"></span> Polygon</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:#10b981"></span> Rectangle</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:#f59e0b;border-radius:50%"></span> Circle</div>
+      <div class="legend-item"><span class="legend-line" style="background:#ef4444"></span> Line</div>
+      <div class="legend-item">📍 Marker</div>
+    </div>
+    <div class="map-overlay tips">
+      <h4>Quick Tips</h4>
+      <ul>
+        <li>• Use toolbar at top-left to draw</li>
+        <li>• Click edit icon to modify shapes</li>
+        <li>• Click trash icon to delete shapes</li>
+        <li>• GeoJSON updates automatically</li>
+        <li>• Area calculated for polygons</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- Save Modal -->
+<div class="modal-bg hidden" id="saveModal">
+  <div class="modal">
+    <h3>Save Sketch</h3>
+    <input id="sketchNameInput" placeholder="Sketch name..." />
+    <div class="actions">
+      <button class="btn btn-ghost" onclick="hideSaveModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveSketch()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// State
+let map, drawnItems;
+let sketches = [];
+let activeSketchId = null;
+let geojsonOutput = '';
+let totalArea = 0;
+
+// Init
+(function init() {
+  // Load saved sketches
+  try { sketches = JSON.parse(localStorage.getItem('quick-sketches') || '[]'); } catch(e) {}
+  renderSketches();
+
+  // Fix default marker icons
+  delete L.Icon.Default.prototype._getIconUrl;
+  L.Icon.Default.mergeOptions({
+    iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+  });
+
+  map = L.map('map', { center: [39.8283, -98.5795], zoom: 4 });
+
+  const light = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    maxZoom: 19
+  }).addTo(map);
+
+  L.control.layers({
+    'Light': light,
+    'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 19 }),
+    'Dark': L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 }),
+    'OpenStreetMap': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }),
+  }).addTo(map);
+
+  drawnItems = new L.FeatureGroup().addTo(map);
+
+  var drawControl = new L.Control.Draw({
+    edit: { featureGroup: drawnItems },
+    draw: {
+      polygon: { shapeOptions: { color: '#3b82f6', fillColor: '#3b82f6', fillOpacity: 0.2 } },
+      rectangle: { shapeOptions: { color: '#10b981', fillColor: '#10b981', fillOpacity: 0.2 } },
+      circle: { shapeOptions: { color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.2 } },
+      polyline: { shapeOptions: { color: '#ef4444' } },
+      marker: true,
+      circlemarker: false
+    }
+  });
+  map.addControl(drawControl);
+
+  map.on('mousemove', function(e) {
+    document.getElementById('coords').textContent = e.latlng.lat.toFixed(6) + ', ' + e.latlng.lng.toFixed(6);
+  });
+
+  map.on('draw:created', function(e) { drawnItems.addLayer(e.layer); updateGeoJSON(); });
+  map.on('draw:edited', updateGeoJSON);
+  map.on('draw:deleted', updateGeoJSON);
+
+  // Enter key on search
+  document.getElementById('searchInput').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') goToLocation(false);
+  });
+  document.getElementById('sketchNameInput').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') saveSketch();
+  });
+})();
+
+function calculatePolygonArea(coords) {
+  var midLat = coords.reduce(function(s, c) { return s + c[1]; }, 0) / coords.length;
+  var mLat = 111320;
+  var mLng = 111320 * Math.cos(midLat * Math.PI / 180);
+  var area = 0;
+  for (var i = 0; i < coords.length - 1; i++) {
+    area += coords[i][0] * mLng * coords[i+1][1] * mLat - coords[i+1][0] * mLng * coords[i][1] * mLat;
+  }
+  return Math.abs(area / 2);
+}
+
+function formatArea(sqm) {
+  if (sqm >= 1e6) return (sqm/1e6).toFixed(2) + ' km²';
+  if (sqm >= 1e4) return (sqm/1e4).toFixed(2) + ' ha';
+  return Math.round(sqm).toLocaleString() + ' m²';
+}
+
+function updateGeoJSON() {
+  var gj = drawnItems.toGeoJSON();
+  totalArea = 0;
+  gj.features.forEach(function(f) {
+    if (f.geometry.type === 'Polygon') {
+      var a = calculatePolygonArea(f.geometry.coordinates[0]);
+      f.properties = f.properties || {};
+      f.properties.area_sq_m = Math.round(a);
+      f.properties.area_sq_km = (a/1e6).toFixed(4);
+      f.properties.area_acres = (a/4046.86).toFixed(2);
+      totalArea += a;
+    }
+  });
+  geojsonOutput = JSON.stringify(gj, null, 2);
+  document.getElementById('geojsonPreview').textContent = geojsonOutput || '{ "type": "FeatureCollection", "features": [] }';
+  
+  var hasFeatures = gj.features.length > 0;
+  document.getElementById('saveBtn').disabled = !hasFeatures;
+  document.getElementById('downloadBtn').disabled = !hasFeatures;
+
+  var areaEl = document.getElementById('totalArea');
+  if (totalArea > 0) { areaEl.textContent = 'Total: ' + formatArea(totalArea); areaEl.classList.remove('hidden'); }
+  else { areaEl.classList.add('hidden'); }
+}
+
+function copyGeoJSON() {
+  if (!geojsonOutput) return;
+  navigator.clipboard.writeText(geojsonOutput);
+  var btn = document.getElementById('copyBtn');
+  btn.textContent = '✓ Copied!';
+  setTimeout(function() { btn.textContent = 'Copy'; }, 2000);
+}
+
+function downloadExport() {
+  if (!geojsonOutput) return;
+  var name = (document.getElementById('exportFilename').value || 'sketch').trim();
+  var fmt = document.getElementById('exportFormat').value;
+  
+  if (fmt === 'geojson') {
+    var blob = new Blob([geojsonOutput], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name.endsWith('.geojson') ? name : name + '.geojson';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } else {
+    try {
+      var gj = JSON.parse(geojsonOutput);
+      shpwrite.download(gj, { folder: name, types: { point: 'points', polygon: 'polygons', line: 'lines' } });
+    } catch(e) {
+      alert('Shapefile export failed. Try GeoJSON instead.');
+    }
+  }
+}
+
+function showSaveModal() { document.getElementById('saveModal').classList.remove('hidden'); document.getElementById('sketchNameInput').focus(); }
+function hideSaveModal() { document.getElementById('saveModal').classList.add('hidden'); document.getElementById('sketchNameInput').value = ''; }
+
+function saveSketch() {
+  var name = document.getElementById('sketchNameInput').value.trim();
+  if (!name) return;
+  var gj = JSON.parse(geojsonOutput || '{"features":[]}');
+  var sketch = {
+    id: Date.now().toString(),
+    name: name,
+    features: gj.features.map(function(f, i) {
+      return { id: Date.now() + '-' + i, name: 'Feature ' + (i+1), type: f.geometry.type.toLowerCase(), coordinates: f.geometry.coordinates, properties: f.properties || {}, createdAt: new Date().toISOString() };
+    }),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  sketches.push(sketch);
+  localStorage.setItem('quick-sketches', JSON.stringify(sketches));
+  activeSketchId = sketch.id;
+  renderSketches();
+  hideSaveModal();
+}
+
+function loadSketch(id) {
+  var sketch = sketches.find(function(s) { return s.id === id; });
+  if (!sketch) return;
+  drawnItems.clearLayers();
+  var gj = { type: 'FeatureCollection', features: sketch.features.map(function(f) {
+    return { type: 'Feature', geometry: { type: f.type.charAt(0).toUpperCase() + f.type.slice(1), coordinates: f.coordinates }, properties: f.properties };
+  })};
+  var layer = L.geoJSON(gj);
+  layer.eachLayer(function(l) { drawnItems.addLayer(l); });
+  if (layer.getBounds().isValid()) map.fitBounds(layer.getBounds(), { padding: [50, 50] });
+  activeSketchId = id;
+  renderSketches();
+  updateGeoJSON();
+}
+
+function deleteSketch(id, ev) {
+  ev.stopPropagation();
+  sketches = sketches.filter(function(s) { return s.id !== id; });
+  localStorage.setItem('quick-sketches', JSON.stringify(sketches));
+  if (activeSketchId === id) { activeSketchId = null; drawnItems.clearLayers(); geojsonOutput = ''; totalArea = 0; updateGeoJSON(); }
+  renderSketches();
+}
+
+function clearMap() {
+  drawnItems.clearLayers();
+  geojsonOutput = '';
+  totalArea = 0;
+  activeSketchId = null;
+  updateGeoJSON();
+  renderSketches();
+}
+
+function renderSketches() {
+  var c = document.getElementById('sketchesContainer');
+  if (!sketches.length) { c.innerHTML = '<p class="empty">No saved sketches yet.<br>Draw shapes and save them!</p>'; return; }
+  c.innerHTML = sketches.map(function(s) {
+    return '<div class="sketch-card' + (activeSketchId === s.id ? ' active' : '') + '" onclick="loadSketch(\'' + s.id + '\')">' +
+      '<span class="del" onclick="deleteSketch(\'' + s.id + '\', event)">&times;</span>' +
+      '<div class="name">' + s.name + '</div>' +
+      '<div class="meta">' + s.features.length + ' feature' + (s.features.length !== 1 ? 's' : '') + '</div></div>';
+  }).join('');
+}
+
+async function goToLocation(generateBounds) {
+  var input = document.getElementById('searchInput').value.trim();
+  if (!input) return;
+  var msgEl = document.getElementById('searchMsg');
+  msgEl.textContent = '...';
+  msgEl.style.color = '#64748b';
+
+  // Coordinates?
+  var m = input.match(/(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)/);
+  if (m) { map.setView([parseFloat(m[1]), parseFloat(m[2])], 12); msgEl.textContent = ''; document.getElementById('searchInput').value = ''; return; }
+
+  try {
+    if (!generateBounds) {
+      var res = await fetch('https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(input));
+      var data = await res.json();
+      if (data.length) { map.setView([parseFloat(data[0].lat), parseFloat(data[0].lon)], 12); msgEl.textContent = ''; }
+      else { msgEl.textContent = 'Location not found'; msgEl.style.color = '#ef4444'; }
+      document.getElementById('searchInput').value = '';
+      return;
+    }
+
+    var method = document.getElementById('boundaryMethod').value;
+    var geojson = null, note = '';
+
+    if (method === 'nominatim') {
+      var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=0.0001&q=' + encodeURIComponent(input));
+      var d = await r.json();
+      if (d.length && d[0].geojson) { geojson = d[0].geojson; note = 'Nominatim polygon'; }
+      else if (d.length && d[0].boundingbox) { var b = d[0].boundingbox.map(parseFloat); geojson = { type:'Polygon', coordinates:[[[b[2],b[0]],[b[3],b[0]],[b[3],b[1]],[b[2],b[1]],[b[2],b[0]]]] }; note = 'Nominatim bbox (no polygon available)'; }
+    } else if (method === 'overpass') {
+      var nr = await fetch('https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(input));
+      var nd = await nr.json();
+      if (nd.length) {
+        if (nd[0].osm_type === 'relation') {
+          var oq = '[out:json];relation(' + nd[0].osm_id + ');out geom;';
+          var or = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: oq });
+          var od = await or.json();
+          if (od.elements && od.elements.length) {
+            var rel = od.elements[0];
+            if (rel.members) {
+              var coords = [];
+              rel.members.filter(function(m){return m.type==='way'&&m.role==='outer'}).forEach(function(w){
+                if(w.geometry) w.geometry.forEach(function(p){coords.push([p.lon,p.lat])});
+              });
+              if (coords.length > 2) { geojson = {type:'Polygon',coordinates:[coords]}; note = 'Overpass relation'; }
+            }
+          }
+        }
+        if (!geojson && nd[0].boundingbox) { var b2=nd[0].boundingbox.map(parseFloat); geojson={type:'Polygon',coordinates:[[[b2[2],b2[0]],[b2[3],b2[0]],[b2[3],b2[1]],[b2[2],b2[1]],[b2[2],b2[0]]]]}; note='Overpass fallback (bbox)'; }
+      }
+    } else if (method === 'osmfr') {
+      var nr2 = await fetch('https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(input));
+      var nd2 = await nr2.json();
+      if (nd2.length) {
+        try {
+          var fr = await fetch('https://polygons.openstreetmap.fr/get_geojson.py?id=' + nd2[0].osm_id + '&params=0');
+          if (fr.ok) { var fd = await fr.json(); if (fd.geometries && fd.geometries[0]) { geojson = fd.geometries[0]; note = 'OSM.fr polygon'; } else if (fd.type) { geojson = fd; note = 'OSM.fr polygon'; } }
+        } catch(e) {}
+        if (!geojson && nd2[0].boundingbox) { var b3=nd2[0].boundingbox.map(parseFloat); geojson={type:'Polygon',coordinates:[[[b3[2],b3[0]],[b3[3],b3[0]],[b3[3],b3[1]],[b3[2],b3[1]],[b3[2],b3[0]]]]}; note='OSM.fr fallback (bbox)'; }
+      }
+    }
+
+    if (geojson) {
+      var gl = L.geoJSON(geojson, { style: { color:'#10b981', fillColor:'#10b981', fillOpacity:0.2, weight:2 } });
+      gl.eachLayer(function(l){ drawnItems.addLayer(l); });
+      if (gl.getBounds().isValid()) map.fitBounds(gl.getBounds(), {padding:[50,50]});
+      updateGeoJSON();
+      msgEl.textContent = note;
+      msgEl.style.color = note.includes('fallback') || note.includes('bbox') ? '#d97706' : '#059669';
+    } else {
+      msgEl.textContent = 'No boundary data found';
+      msgEl.style.color = '#ef4444';
+    }
+    document.getElementById('searchInput').value = '';
+  } catch(e) {
+    msgEl.textContent = 'Search failed - try a different method';
+    msgEl.style.color = '#ef4444';
+  }
+}
+</script>
+</body>
+</html>
